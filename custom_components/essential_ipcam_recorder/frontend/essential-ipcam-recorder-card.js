@@ -41,7 +41,7 @@ const KEC_DEFAULTS = {
 const KEC_TEXT = {
   en: {
     type_PERSON: "Person", type_PET: "Pet", type_MOTION: "Motion", event: "Event",
-    all: "All", all_cameras: "All cameras", load_more: "Load more", loading: "Loading events …",
+    all: "All", all_cameras: "All cameras", page_prev: "Previous", page_next: "Next", page: "Page", loading: "Loading events …",
     no_events: "No events found.", no_cameras: "No cameras configured.", load_error: "Error while loading",
     video: "Video", play: "Play video", video_error: "Video could not be loaded", close: "Close",
     fav_add: "Protect", fav_remove: "Unprotect", fav_error: "Protection could not be changed",
@@ -59,7 +59,7 @@ const KEC_TEXT = {
   },
   de: {
     type_PERSON: "Person", type_PET: "Tier", type_MOTION: "Bewegung", event: "Event",
-    all: "Alle", all_cameras: "Alle Kameras", load_more: "Mehr laden", loading: "Lade Events …",
+    all: "Alle", all_cameras: "Alle Kameras", page_prev: "Zurück", page_next: "Weiter", page: "Seite", loading: "Lade Events …",
     no_events: "Keine Events gefunden.", no_cameras: "Keine Kameras eingerichtet.", load_error: "Fehler beim Laden",
     video: "Video", play: "Video abspielen", video_error: "Video konnte nicht geladen werden", close: "Schließen",
     fav_add: "Vor Löschen schützen", fav_remove: "Schutz aufheben", fav_error: "Schutz konnte nicht geändert werden",
@@ -252,7 +252,7 @@ class KameraEventCard extends HTMLElement {
     this._config = { ...KEC_DEFAULTS, ...config, types };
     this._eigeneQuellen = Array.isArray(config.sources) && config.sources.length > 0;
     this._quellen = this._eigeneQuellen ? config.sources : null;
-    this._limit = Number(this._config.max_items) || 10;
+    this._seite = 1;
     const typStart = String(this._config.default_type || "").toUpperCase();
     const quelleStart = String(this._config.default_camera || "");
     this._filter = {
@@ -277,7 +277,6 @@ class KameraEventCard extends HTMLElement {
   set hass(hass) {
     const erstes = !this._hass;
     this._hass = hass;
-    if (erstes && this._mehrEl) this._mehrEl.textContent = this._t("load_more");
     if (erstes && this._config) this._aktualisieren(true);
   }
 
@@ -380,12 +379,16 @@ class KameraEventCard extends HTMLElement {
       .zeile-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
       .zeile-titel { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .zeile-zeit { font-size: 13px; color: var(--secondary-text-color); }
-      .mehr {
-        align-self: center; height: 44px; margin: 8px 0 12px; padding: 0 20px; border-radius: 22px; cursor: pointer;
+      .seiten { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 8px 0 12px; }
+      .seiten button {
+        height: 44px; padding: 0 20px; border-radius: 22px; cursor: pointer;
         border: 1px solid var(--divider-color, #3a3a3a); background: transparent;
         color: var(--primary-color); font: inherit; font-size: 14px; font-weight: 500;
       }
-      .mehr[disabled] { opacity: 0.5; cursor: default; }
+      .seiten button[disabled] { opacity: 0.4; cursor: default; }
+      .seiten .nr { color: var(--secondary-text-color); font-size: 14px; min-width: 64px; text-align: center; }
+      /* scrolling to the player or the list must not end up under the dashboard header */
+      .hero-anker, .liste-anker { scroll-margin-top: calc(var(--header-height, 56px) + 8px); }
       .status { padding: 16px; color: var(--secondary-text-color); }
       .hero-wrap, .zeile-wrap { position: relative; }
       .stern {
@@ -427,9 +430,9 @@ class KameraEventCard extends HTMLElement {
     `;
     this._card = kecEl("ha-card");
     this._filterEl = kecEl("div", { class: "filter" });
-    this._heroEl = kecEl("div");
-    this._listeEl = kecEl("div");
-    this._mehrEl = kecEl("button", { class: "mehr", text: kecT(null, "load_more"), onclick: () => this._mehr() });
+    this._heroEl = kecEl("div", { class: "hero-anker" });
+    this._listeEl = kecEl("div", { class: "liste-anker" });
+    this._mehrEl = kecEl("div", { class: "seiten" });
     this._statusEl = kecEl("div", { class: "status", text: kecT(null, "loading") });
     this._card.append(this._filterEl, this._heroEl, this._listeEl, this._mehrEl, this._statusEl);
     root.append(style, this._card);
@@ -510,7 +513,8 @@ class KameraEventCard extends HTMLElement {
         return;
       }
       const lader = neu || !this._lader ? new KecLader(this._hass, quellen, this._config.favorites_folder) : this._lader;
-      await lader.ladeBis(this._limit + 1, this._filter);
+      // one more than needed, to know whether a next page exists
+      await lader.ladeBis(this._seite * this._proSeite() + 1, this._filter);
       this._lader = lader;
       await this._zeichnen(erzwingen);
     } catch (err) {
@@ -521,60 +525,83 @@ class KameraEventCard extends HTMLElement {
     }
   }
 
-  _mehr() {
-    this._limit += Number(this._config.max_items) || 10;
-    this._mehrEl.disabled = true;
-    this._aktualisieren(false, true);
+  _proSeite() {
+    return Math.max(1, Number(this._config.max_items) || 10);
+  }
+
+  async _blaettern(richtung) {
+    this._seite = Math.max(1, this._seite + richtung);
+    for (const b of this._mehrEl.querySelectorAll("button")) b.disabled = true;
+    await this._aktualisieren(false, true);
+    this._listeEl.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   _filtern(aenderung) {
     this._filter = { ...this._filter, ...aenderung };
     this._auswahl = null;
-    this._limit = Number(this._config.max_items) || 10;
+    this._seite = 1;
     this._aktualisieren(false, true);
   }
 
   async _zeichnen(erzwingen = false) {
     const alle = this._lader.gefiltert(this._filter);
-    const liste = alle.slice(0, this._limit);
-    const signatur = `${this._auswahl}|${this._filter.typ}/${this._filter.quelle}|${liste.map((e) => `${e.id}${e.video ? "+" : ""}${e.fav ? "*" : ""}`).join(";")}|${this._lader.moeglich || alle.length > liste.length}`;
+    const n = this._proSeite();
+    // a page that became empty (events deleted) falls back to the last one with events
+    while (this._seite > 1 && alle.length <= (this._seite - 1) * n) this._seite -= 1;
+    const geladen = alle.slice(0, this._seite * n);
+    const seite = geladen.slice((this._seite - 1) * n);
+    const weiter = this._lader.moeglich || alle.length > geladen.length;
+    // the day is part of it, so "Heute"/"Gestern" are updated after midnight
+    const signatur = `${new Date().toDateString()}|${this._seite}|${this._auswahl}|${this._filter.typ}/${this._filter.quelle}|${alle[0] ? alle[0].id : ""}|${seite.map((e) => `${e.id}${e.video ? "+" : ""}${e.fav ? "*" : ""}`).join(";")}|${weiter}`;
     if (signatur === this._signatur) return;
-    const neuesEvent = !!(liste[0] && this._neuestesKey && liste[0].key !== this._neuestesKey);
-    if (!erzwingen && this._heroSpielt() && (neuesEvent || !liste.some((e) => e.key === this._heroKey))) {
+    const neuesEvent = !!(alle[0] && this._neuestesKey && alle[0].key !== this._neuestesKey);
+    if (!erzwingen && this._heroSpielt() && (neuesEvent || !geladen.some((e) => e.key === this._heroKey))) {
       this._nachholen = true; // neues Event, aber oben läuft gerade ein Video
       return;
     }
     if (neuesEvent) this._auswahl = null; // a new event brings the large player back to the latest
-    if (this._auswahl && !liste.some((e) => e.key === this._auswahl)) this._auswahl = null;
-    const urls = await Promise.all(liste.map((e) => this._url(e.bild).catch(() => null)));
+    if (this._auswahl && !geladen.some((e) => e.key === this._auswahl)) this._auswahl = null;
     this._signatur = signatur;
     this._nachholen = false;
 
     this._zeichneFilter();
-    if (liste.length === 0) {
+    if (alle.length === 0) {
       this._heroEl.replaceChildren();
       this._heroKey = null;
       this._neuestesKey = null;
       this._auswahl = null;
       this._heroStoppen();
       this._listeEl.replaceChildren();
-      this._mehrEl.style.display = "none";
+      this._mehrEl.replaceChildren();
       this._statusEl.style.display = "";
       this._statusEl.textContent = this._t("no_events");
       return;
     }
     this._statusEl.style.display = "none";
-    // One rule: the large player shows the chosen event or the latest, the list always
-    // shows every event and highlights the one in the large player.
-    this._neuestesKey = liste[0].key;
-    const i = Math.max(0, liste.findIndex((e) => e.key === this._auswahl));
-    const hero = liste[i];
-    if (hero.key !== this._heroKey) this._zeichneHero(hero, urls[i], i > 0);
+    // The large player shows the chosen event or the latest, the list shows the current
+    // page and highlights the event in the large player.
+    this._neuestesKey = alle[0].key;
+    const hero = geladen.find((e) => e.key === this._auswahl) || alle[0];
+    const [heroUrl, ...urls] = await Promise.all(
+      [hero, ...seite].map((e) => this._url(e.bild).catch(() => null))
+    );
+    if (hero.key !== this._heroKey) this._zeichneHero(hero, heroUrl, hero !== alle[0]);
     else this._heroAktualisieren(hero);
-    this._zeichneListe(liste, urls, hero.key);
-    const mehrMoeglich = this._lader.moeglich || alle.length > liste.length;
-    this._mehrEl.style.display = mehrMoeglich ? "" : "none";
-    this._mehrEl.disabled = false;
+    this._zeichneListe(seite, urls, hero.key);
+    this._zeichneSeiten(weiter);
+  }
+
+  _zeichneSeiten(weiter) {
+    if (this._seite === 1 && !weiter) {
+      this._mehrEl.replaceChildren();
+      return;
+    }
+    const zurueck = kecEl("button", { text: `‹ ${this._t("page_prev")}`, onclick: () => this._blaettern(-1) });
+    zurueck.disabled = this._seite === 1;
+    const vor = kecEl("button", { text: `${this._t("page_next")} ›`, onclick: () => this._blaettern(1) });
+    vor.disabled = !weiter;
+    const nr = kecEl("span", { class: "nr", text: `${this._t("page")} ${this._seite}` });
+    this._mehrEl.replaceChildren(zurueck, nr, vor);
   }
 
   _zeichneFilter() {
@@ -614,21 +641,25 @@ class KameraEventCard extends HTMLElement {
 
   _wann(ts) {
     const { datum, zeit } = this._datum(ts);
-    return `${datum} · ${zeit}`;
+    return `${this._relativerTag(ts) || datum} · ${zeit}`;
   }
 
-  _tagTitel(ts) {
+  /* "Heute" / "Gestern" (in the user's language) or null for older days */
+  _relativerTag(ts) {
     const { sprache } = this._datum(ts);
     const heute = new Date();
     heute.setHours(0, 0, 0, 0);
     const tag = new Date(ts);
     tag.setHours(0, 0, 0, 0);
     const diff = Math.round((tag - heute) / 86400000);
-    if (diff === 0 || diff === -1) {
-      const t = new Intl.RelativeTimeFormat(sprache, { numeric: "auto" }).format(diff, "day");
-      return t.charAt(0).toUpperCase() + t.slice(1);
-    }
-    return tag.toLocaleDateString(sprache, { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
+    if (diff !== 0 && diff !== -1) return null;
+    const t = new Intl.RelativeTimeFormat(sprache, { numeric: "auto" }).format(diff, "day");
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+
+  _tagTitel(ts) {
+    const { sprache } = this._datum(ts);
+    return this._relativerTag(ts) || new Date(ts).toLocaleDateString(sprache, { weekday: "long", day: "2-digit", month: "2-digit", year: "numeric" });
   }
 
   _typChip(typ) {
@@ -809,6 +840,8 @@ class KameraEventCard extends HTMLElement {
      a running video keeps playing. */
   _heroAktualisieren(e) {
     this._heroEvent = e;
+    const wann = this._heroEl.querySelector(".hero-text .sek");
+    if (wann) wann.textContent = this._wann(e.ts);
     const alt = this._heroEl.querySelector(".hero-wrap > .stern");
     const neu = this._stern(e);
     if (alt && neu) alt.replaceWith(neu);
@@ -834,7 +867,7 @@ class KameraEventCard extends HTMLElement {
     await this._zeichnen(true);
     const medien = this._heroEl.querySelector(".hero-media");
     if (e.video && medien) this._heroAbspielen(e, bildUrl, medien);
-    this._heroEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    this._heroEl.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   _zumNeuesten() {
