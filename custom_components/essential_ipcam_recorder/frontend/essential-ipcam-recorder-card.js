@@ -40,7 +40,7 @@ const KEC_DEFAULTS = {
 
 const KEC_TEXT = {
   en: {
-    type_PERSON: "Person", type_PET: "Pet", type_MOTION: "Motion", event: "Event",
+    type_PERSON: "Person", type_PET: "Pet", type_MOTION: "Motion", event: "Event", protected: "Protected",
     all: "All", all_cameras: "All cameras", page_prev: "Previous", page_next: "Next", page: "Page", loading: "Loading events …",
     no_events: "No events found.", no_cameras: "No cameras configured.", load_error: "Error while loading",
     video: "Video", play: "Play video", video_error: "Video could not be loaded", close: "Close",
@@ -58,7 +58,7 @@ const KEC_TEXT = {
     hero_always: "Always", hero_wide: "On wide cards only", hero_never: "Never (overlay)",
   },
   de: {
-    type_PERSON: "Person", type_PET: "Tier", type_MOTION: "Bewegung", event: "Event",
+    type_PERSON: "Person", type_PET: "Tier", type_MOTION: "Bewegung", event: "Event", protected: "Geschützt",
     all: "Alle", all_cameras: "Alle Kameras", page_prev: "Zurück", page_next: "Weiter", page: "Seite", loading: "Lade Events …",
     no_events: "Keine Events gefunden.", no_cameras: "Keine Kameras eingerichtet.", load_error: "Fehler beim Laden",
     video: "Video", play: "Video abspielen", video_error: "Video konnte nicht geladen werden", close: "Schließen",
@@ -165,10 +165,16 @@ class KecLader {
     return this.quellen.some((q) => q.tage === null || q.idx < q.tage.length);
   }
 
+  /* Whether loading more day folders can add events for this filter. Protected
+     events are all loaded right at the start (their own folder). */
+  mehrFuer(filter) {
+    return !(filter && filter.geschuetzt && this.quellen.every((q) => q.tage !== null)) && this.moeglich;
+  }
+
   gefiltert(filter) {
     const f = filter || {};
-    let liste = this.items.filter((e) => (!f.typ || e.kennung === f.typ) && (!f.quelle || e.quelle === f.quelle));
-    if (this.moeglich) {
+    let liste = this.items.filter((e) => (!f.typ || e.kennung === f.typ) && (!f.quelle || e.quelle === f.quelle) && (!f.geschuetzt || e.fav));
+    if (this.mehrFuer(f)) {
       // Favoriten erst zeigen, wenn die Tage bis zu ihrem Datum geladen sind (sonst Lücken im Verlauf)
       const normal = this.items.filter((e) => !e.fav);
       let grenze = Infinity;
@@ -198,7 +204,7 @@ class KecLader {
         .filter((k) => k.can_expand && !kecVersteckt(k.title) && k.title !== favName)
         .sort((a, b) => b.title.localeCompare(a.title));
     }
-    while (this.gefiltert(filter).length < anzahl) {
+    while (this.mehrFuer(filter) && this.gefiltert(filter).length < anzahl) {
       // nächster Tag über alle Quellen, gleiche Tage gemeinsam laden
       let tag = null;
       for (const q of this.quellen) {
@@ -329,6 +335,7 @@ class KameraEventCard extends HTMLElement {
         border: 1px solid var(--divider-color, #3a3a3a); background: transparent;
         color: var(--primary-text-color); font: inherit; font-size: 13px; font-weight: 500;
       }
+      .chipbtn.chip-icon { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; --mdc-icon-size: 16px; }
       .chipbtn.aktiv { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color, #fff); }
       .hero-media {
         position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
@@ -550,9 +557,9 @@ class KameraEventCard extends HTMLElement {
     while (this._seite > 1 && alle.length <= (this._seite - 1) * n) this._seite -= 1;
     const geladen = alle.slice(0, this._seite * n);
     const seite = geladen.slice((this._seite - 1) * n);
-    const weiter = this._lader.moeglich || alle.length > geladen.length;
+    const weiter = this._lader.mehrFuer(this._filter) || alle.length > geladen.length;
     // the day is part of it, so "Heute"/"Gestern" are updated after midnight
-    const signatur = `${new Date().toDateString()}|${this._seite}|${this._auswahl}|${this._filter.typ}/${this._filter.quelle}|${alle[0] ? alle[0].id : ""}|${seite.map((e) => `${e.id}${e.video ? "+" : ""}${e.fav ? "*" : ""}`).join(";")}|${weiter}`;
+    const signatur = `${new Date().toDateString()}|${this._seite}|${this._auswahl}|${this._filter.typ}/${this._filter.quelle}/${!!this._filter.geschuetzt}|${alle[0] ? alle[0].id : ""}|${seite.map((e) => `${e.id}${e.video ? "+" : ""}${e.fav ? "*" : ""}`).join(";")}|${weiter}`;
     if (signatur === this._signatur) return;
     const neuesEvent = !!(alle[0] && this._neuestesKey && alle[0].key !== this._neuestesKey);
     if (!erzwingen && this._heroSpielt() && (neuesEvent || !geladen.some((e) => e.key === this._heroKey))) {
@@ -624,6 +631,12 @@ class KameraEventCard extends HTMLElement {
     if (!typAus) {
       const t = [chip(this._t("all"), !this._filter.typ, { typ: null })];
       for (const kennung of Object.keys(this._config.types)) t.push(chip(this._typ(kennung).name, this._filter.typ === kennung, { typ: kennung }));
+      // protected events: an extra switch, combinable with type and camera
+      const geschuetzt = !!this._filter.geschuetzt;
+      const lock = chip("", geschuetzt, { geschuetzt: !geschuetzt });
+      lock.classList.add("chip-icon");
+      lock.replaceChildren(kecEl("ha-icon", { icon: "mdi:lock" }), kecEl("span", { text: this._t("protected") }));
+      t.push(lock);
       zeilen.push(kecEl("div", { class: "filterzeile", role: "group", "aria-label": "Eventtyp" }, t));
     }
     this._filterEl.replaceChildren(...zeilen);
