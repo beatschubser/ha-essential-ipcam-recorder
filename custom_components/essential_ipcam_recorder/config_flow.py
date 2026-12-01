@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 import voluptuous as vol
+from homeassistant.components.camera import async_get_stream_source
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -13,7 +14,8 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.const import CONF_NAME
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import selector
 
 from .const import (
@@ -100,8 +102,12 @@ class IpCamRecorderConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             if folder_to_media_id(folder, self.hass.config.media_dirs) is None:
                 errors[CONF_FOLDER] = "folder_not_in_media"
+            elif not await self.hass.async_add_executor_job(_prepare_folder, folder):
+                errors[CONF_FOLDER] = "folder_missing"
             elif not any(user_input.get(key) for key in SENSOR_KEYS):
                 errors["base"] = "no_sensors"
+            elif not await _has_stream(self.hass, user_input[CONF_CAMERA]):
+                errors[CONF_CAMERA] = "no_stream"
             else:
                 return self.async_create_entry(
                     title=user_input[CONF_NAME],
@@ -132,6 +138,28 @@ class IpCamRecorderConfigFlow(ConfigFlow, domain=DOMAIN):
         return IpCamRecorderOptionsFlow()
 
 
+def _prepare_folder(folder: str) -> bool:
+    """Create the camera folder once, while setting up, if its parent exists.
+
+    At runtime the folder is never created (an unmounted network share would
+    otherwise end up on the local disk), so it must exist from here on.
+    """
+    if os.path.isdir(folder):
+        return True
+    if not os.path.isdir(os.path.dirname(folder)):
+        return False
+    os.makedirs(folder, exist_ok=True)
+    return True
+
+
+async def _has_stream(hass: HomeAssistant, camera: str) -> bool:
+    """Whether the camera entity gives Home Assistant a stream to record from."""
+    try:
+        return bool(await async_get_stream_source(hass, camera))
+    except HomeAssistantError:
+        return False
+
+
 class IpCamRecorderOptionsFlow(OptionsFlow):
     """Change sensors and recording settings."""
 
@@ -148,8 +176,12 @@ class IpCamRecorderOptionsFlow(OptionsFlow):
                 errors[CONF_CAMERA] = "camera_in_use"
             elif folder_to_media_id(user_input[CONF_FOLDER], self.hass.config.media_dirs) is None:
                 errors[CONF_FOLDER] = "folder_not_in_media"
+            elif not await self.hass.async_add_executor_job(_prepare_folder, user_input[CONF_FOLDER]):
+                errors[CONF_FOLDER] = "folder_missing"
             elif not any(user_input.get(key) for key in SENSOR_KEYS):
                 errors["base"] = "no_sensors"
+            elif not user_input.get(CONF_STREAM_URL) and not await _has_stream(self.hass, camera):
+                errors[CONF_CAMERA] = "no_stream"
             else:
                 for key in SENSOR_KEYS:
                     user_input.setdefault(key, [])
