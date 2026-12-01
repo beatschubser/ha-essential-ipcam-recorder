@@ -23,7 +23,9 @@
     },
     "error": {
       "folder_not_in_media": "The folder must be inside a Home Assistant media folder.",
-      "no_sensors": "Select at least one sensor."
+      "no_sensors": "Select at least one sensor.",
+      "folder_missing": "Neither this folder nor its parent folder exists. Is the network share mounted?",
+      "no_stream": "This camera gives Home Assistant no video stream (e.g. cloud-only cameras). Choose another camera or set a stream URL in the options."
     },
     "abort": {
       "already_configured": "This camera is already configured."
@@ -72,7 +74,9 @@
     "error": {
       "no_sensors": "Select at least one sensor.",
       "folder_not_in_media": "The folder must be inside a Home Assistant media folder.",
-      "camera_in_use": "This camera is already used by another entry."
+      "camera_in_use": "This camera is already used by another entry.",
+      "folder_missing": "Neither this folder nor its parent folder exists. Is the network share mounted?",
+      "no_stream": "This camera gives Home Assistant no video stream (e.g. cloud-only cameras). Choose another camera or set a stream URL in the options."
     }
   },
   "entity": {
@@ -115,6 +119,12 @@
           "description": "Media source ID of the image or video."
         }
       }
+    }
+  },
+  "issues": {
+    "folder_unavailable": {
+      "title": "Camera folder of {name} not available",
+      "description": "The folder `{folder}` does not exist, so **{name}** records nothing. This usually means the network share is not mounted. Recording resumes automatically as soon as the folder is back."
     }
   }
 }

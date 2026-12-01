@@ -87,6 +87,7 @@ default_type: PERSON
 - H.265 streams record fine, but not every browser plays them.
 - While recording, files start with `~` and stay in the camera folder. When done they are renamed into the day folder. Leftovers (e.g. after a restart) are removed after 15 minutes.
 - If a sensor is still on when the maximum length is reached, or an event comes in while the clip is processed, the next recording starts right away. A stuck sensor therefore records continuously in clips of the maximum length.
+- The camera folder is created once during setup and never again: if a network share is not mounted, nothing is recorded (instead of filling the local disk) and a repair issue appears until the folder is back.
 - The cleanup only deletes files named like events inside date-named day folders. Protected events and any other files or folders are never touched.
 - Lookback keeps a stream open permanently, which adds network load to the camera.
 

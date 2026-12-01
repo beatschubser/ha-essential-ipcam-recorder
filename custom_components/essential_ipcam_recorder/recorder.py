@@ -35,6 +35,7 @@ from homeassistant.components.stream.const import RECORDER_PROVIDER
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_call_later,
@@ -136,6 +137,7 @@ class IpCamRecorder:
         self._pending: str | None = None
         self._stopped = False
         self._last_start = 0.0
+        self._folder_missing = False
         self._follow_timer: Callable[[], None] | None = None
 
     # ---- configuration -------------------------------------------------
@@ -218,10 +220,14 @@ class IpCamRecorder:
         )
         if int(self.config[CONF_LOOKBACK]) > 0:
             self._unsubs.append(async_at_started(self.hass, self._async_prepare_stream))
+        self.entry.async_create_background_task(
+            self.hass, self._async_folder_available(), f"{DOMAIN} folder check {self.name}"
+        )
 
     async def async_stop(self) -> None:
         """Stop listening and release the stream."""
         self._stopped = True
+        ir.async_delete_issue(self.hass, DOMAIN, f"folder_unavailable_{self.entry.entry_id}")
         if self._follow_timer:
             self._follow_timer()
             self._follow_timer = None
@@ -356,9 +362,10 @@ class IpCamRecorder:
         temp, temp_image = temp_base + ".mp4", temp_base + ".jpg"
         self._current_temp = temp_base
         try:
-            await self.hass.async_add_executor_job(
-                lambda: os.makedirs(self.folder, exist_ok=True)
-            )
+            # Never create the camera folder: if the network share is not mounted,
+            # recordings would silently fill the local disk of Home Assistant.
+            if not await self._async_folder_available():
+                return
             try:
                 stream = await self._async_get_stream()
                 stop_watch = self._watch_quiet(stream, start)
@@ -528,7 +535,38 @@ class IpCamRecorder:
         )
         _LOGGER.debug("%s: deleted %s old files", self.name, deleted)
 
+    async def _async_folder_available(self) -> bool:
+        """Check the camera folder; raise or clear a repair issue."""
+        available = await self.hass.async_add_executor_job(os.path.isdir, self.folder)
+        issue_id = f"folder_unavailable_{self.entry.entry_id}"
+        if available:
+            if self._folder_missing:
+                _LOGGER.info("%s: folder %s is available again", self.name, self.folder)
+            self._folder_missing = False
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return True
+        if not self._folder_missing:
+            _LOGGER.error(
+                "%s: folder %s does not exist (network share not mounted?), "
+                "nothing is recorded until it is back",
+                self.name,
+                self.folder,
+            )
+        self._folder_missing = True
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="folder_unavailable",
+            translation_placeholders={"name": self.name, "folder": self.folder},
+        )
+        return False
+
     async def _async_cleanup_temp(self, _now: Any = None) -> None:
+        if not await self._async_folder_available():
+            return
         # Files of running recordings are never deleted, however long they take:
         # skip those of every camera of this integration, not only this one.
         running = [

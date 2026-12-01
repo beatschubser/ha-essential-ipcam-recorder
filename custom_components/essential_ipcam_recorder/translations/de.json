@@ -23,7 +23,9 @@
     },
     "error": {
       "folder_not_in_media": "Der Ordner muss in einem Home-Assistant-Medienordner liegen.",
-      "no_sensors": "Mindestens einen Sensor auswählen."
+      "no_sensors": "Mindestens einen Sensor auswählen.",
+      "folder_missing": "Weder dieser Ordner noch sein übergeordneter Ordner existiert. Ist die Netzwerkfreigabe eingebunden?",
+      "no_stream": "Diese Kamera liefert Home Assistant keinen Videostream (z. B. reine Cloud-Kameras). Andere Kamera wählen oder in den Optionen eine Stream-URL eintragen."
     },
     "abort": {
       "already_configured": "Diese Kamera ist bereits eingerichtet."
@@ -72,7 +74,9 @@
     "error": {
       "no_sensors": "Mindestens einen Sensor auswählen.",
       "folder_not_in_media": "Der Ordner muss innerhalb eines Home-Assistant-Medienordners liegen.",
-      "camera_in_use": "Diese Kamera wird bereits von einem anderen Eintrag genutzt."
+      "camera_in_use": "Diese Kamera wird bereits von einem anderen Eintrag genutzt.",
+      "folder_missing": "Weder dieser Ordner noch sein übergeordneter Ordner existiert. Ist die Netzwerkfreigabe eingebunden?",
+      "no_stream": "Diese Kamera liefert Home Assistant keinen Videostream (z. B. reine Cloud-Kameras). Andere Kamera wählen oder in den Optionen eine Stream-URL eintragen."
     }
   },
   "entity": {
@@ -115,6 +119,12 @@
           "description": "Media-Source-ID des Bildes oder Videos."
         }
       }
+    }
+  },
+  "issues": {
+    "folder_unavailable": {
+      "title": "Kameraordner von {name} nicht verfügbar",
+      "description": "Der Ordner `{folder}` existiert nicht, deshalb nimmt **{name}** nichts auf. Meist ist die Netzwerkfreigabe nicht eingebunden. Die Aufnahme läuft automatisch weiter, sobald der Ordner wieder da ist."
     }
   }
 }

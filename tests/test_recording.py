@@ -24,6 +24,7 @@ async def test_record_label_and_favorite(
     hass.config.media_dirs = {"local": str(tmp_path)}
     hass.config.allowlist_external_dirs = {str(tmp_path)}
     folder = tmp_path / "Garden"
+    folder.mkdir()
 
     stream = MagicMock()
     stream.remove_provider = AsyncMock()
@@ -143,6 +144,7 @@ async def test_stop_when_quiet(hass: HomeAssistant, tmp_path) -> None:
     hass.config.media_dirs = {"local": str(tmp_path)}
     hass.config.allowlist_external_dirs = {str(tmp_path)}
     folder = tmp_path / "Garden"
+    folder.mkdir()
     stopped = asyncio.Event()
     outputs: dict = {}
     stream = MagicMock()
@@ -224,6 +226,7 @@ async def test_follow_up_when_activity_continues(hass: HomeAssistant, tmp_path) 
     hass.config.media_dirs = {"local": str(tmp_path)}
     hass.config.allowlist_external_dirs = {str(tmp_path)}
     folder = tmp_path / "Garden"
+    folder.mkdir()
     calls = []
     stream = MagicMock()
     stream.start = AsyncMock()
@@ -274,4 +277,44 @@ async def test_follow_up_when_activity_continues(hass: HomeAssistant, tmp_path) 
         assert len(calls) == 2
         assert [e.data["label"] for e in events] == ["PERSON", "PERSON"]
         assert len({e.data["video_path"] for e in events}) == 2  # no clip overwritten
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_missing_folder_is_never_created(hass: HomeAssistant, tmp_path) -> None:
+    """An unmounted network share must not end up on the local disk."""
+    from homeassistant.helpers import issue_registry as ir
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    hass.config.allowlist_external_dirs = {str(tmp_path)}
+    folder = tmp_path / "NAS" / "Garden"  # share not mounted
+    stream = MagicMock()
+    stream.async_record = AsyncMock()
+    hass.states.async_set("binary_sensor.motion", "off")
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Garden",
+        data={"camera_entity": "camera.garden", "folder": str(folder)},
+        options={"motion_sensors": ["binary_sensor.motion"], "lookback": 0},
+    )
+    entry.add_to_hass(hass)
+    base = "custom_components.essential_ipcam_recorder"
+    issue_id = f"folder_unavailable_{entry.entry_id}"
+    with (
+        patch(f"{base}.recorder.create_stream", return_value=stream),
+        patch(f"{base}.recorder.async_get_stream_source", AsyncMock(return_value="rtsp://x")),
+        patch(f"{base}.add_extra_js_url"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
+        hass.states.async_set("binary_sensor.motion", "on")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        hass.states.async_set("binary_sensor.motion", "off")
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert not stream.async_record.called
+        assert not (tmp_path / "NAS").exists()
+
+        folder.mkdir(parents=True)  # share is back
+        await entry.runtime_data._async_cleanup_temp()
+        assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
         assert await hass.config_entries.async_unload(entry.entry_id)
